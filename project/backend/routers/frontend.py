@@ -2,8 +2,8 @@
 
 from typing import Any
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
-from utils import get_index_html_response
+from fastapi.responses import FileResponse, HTMLResponse
+from utils import DIST_DIR, FRONTEND_DIR, get_index_html_response
 
 router = APIRouter(tags=["Frontend"])
 
@@ -29,6 +29,30 @@ async def root_dashboard() -> HTMLResponse:
         None.
     """
     return get_index_html_response()
+
+
+# serve open graph preview image directly before SPA fallback
+@router.api_route("/og.png", methods=["GET", "HEAD"])
+async def og_image() -> FileResponse:
+    """Serve the 1200x627 Open Graph preview image for social crawlers."""
+    dist_file = DIST_DIR / "og.png"
+    public_file = FRONTEND_DIR / "public" / "og.png"
+    image_path = dist_file if dist_file.exists() else public_file
+    if not image_path.exists():
+        raise HTTPException(status_code=404, detail="og.png not found")
+    return FileResponse(path=image_path, media_type="image/png")
+
+
+# serve robots.txt directly before SPA fallback
+@router.api_route("/robots.txt", methods=["GET", "HEAD"])
+async def robots_txt() -> FileResponse:
+    """Serve robots.txt allowing all crawlers."""
+    dist_file = DIST_DIR / "robots.txt"
+    public_file = FRONTEND_DIR / "public" / "robots.txt"
+    robots_path = dist_file if dist_file.exists() else public_file
+    if not robots_path.exists():
+        raise HTTPException(status_code=404, detail="robots.txt not found")
+    return FileResponse(path=robots_path, media_type="text/plain")
 
 
 # client-side routing fallback for React SPA
