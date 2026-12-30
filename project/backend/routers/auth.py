@@ -58,12 +58,6 @@ def get_current_user(request: Request) -> str:
             detail="Session expired or invalid. Please log in again.",
         )
 
-    # Fallback to default user if default credentials are valid (single-user / tests)
-    token = get_valid_linkedin_access_token(token_id="default")
-    if token:
-        record = get_linkedin_token_record(token_id="default")
-        return (record.get("person_urn") if record else None) or "default"
-
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Authentication required. Please log in via /linkedin/login.",

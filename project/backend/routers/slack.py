@@ -121,33 +121,15 @@ def get_slack_status(
 
 @router.post("/slack/disconnect")
 def disconnect_slack_user(
-    request: Request,
+    user_sub: str = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Delink and remove stored Slack user mapping for the current user.
+    """Delink and remove stored Slack user mapping for the current user."""
+    set_slack_user_id(sub=user_sub, slack_user_id=None)
+    bare_sub = user_sub[len("urn:li:person:"):] if user_sub.startswith("urn:li:person:") else None
+    if bare_sub:
+        set_slack_user_id(sub=bare_sub, slack_user_id=None)
 
-    Purpose:
-        Clears the persisted Slack user ID to allow re-connecting with a different email
-        or stopping Slack DM delivery.
-
-    Steps:
-        1. Extract session_id cookie and resolve active user person URN.
-        2. Unlink slack_user_id in storage for resolved sub, bare sub, and default.
-        3. Return success response.
-
-    Returns:
-        dict[str, Any]: Dictionary with success, connected: False, and message.
-    """
-    session_id = request.cookies.get("session_id")
-    user_sub = get_session_sub(session_id) if session_id else None
-
-    if user_sub:
-        set_slack_user_id(sub=user_sub, slack_user_id=None)
-        bare_sub = user_sub[len("urn:li:person:"):] if user_sub.startswith("urn:li:person:") else None
-        if bare_sub:
-            set_slack_user_id(sub=bare_sub, slack_user_id=None)
-
-    set_slack_user_id(sub="default", slack_user_id=None)
-    logger.info(f"Delinked Slack mapping for user '{user_sub or 'default'}'.")
+    logger.info(f"Delinked Slack mapping for user '{user_sub}'.")
 
     return {
         "success": True,

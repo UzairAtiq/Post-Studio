@@ -52,19 +52,22 @@ def get_all_posts(request: Request, status_filter: str | None = None) -> Any:
     if "text/html" in accept_header and not request.headers.get("x-requested-with"):
         return get_index_html_response()
 
-    records = list_posts()
+    user_sub = get_current_user(request)
+    records = [
+        post for post in list_posts()
+        if check_post_ownership(post=post, user_sub=user_sub)
+    ]
     if status_filter:
         records = [
             post for post in records
             if post.get("status", "").lower() == status_filter.lower()
         ]
 
-    # mask sensitive access tokens before returning
+    # strip sensitive access tokens before returning
     sanitized_records = []
     for record in records:
         safe_copy = dict(record)
-        if safe_copy.get("access_token"):
-            safe_copy["access_token"] = safe_copy["access_token"][:10] + "..."
+        safe_copy.pop("access_token", None)
         sanitized_records.append(safe_copy)
 
     return {"total_count": len(sanitized_records), "posts": sanitized_records}
@@ -72,25 +75,11 @@ def get_all_posts(request: Request, status_filter: str | None = None) -> Any:
 
 # retrieve single post by id
 @router.get("/posts/{post_id}")
-def get_single_post(post_id: str) -> dict[str, Any]:
-    """Retrieve details of a single post by its unique ID.
-
-    Purpose:
-        Fetches an individual post record from persistent storage and sanitizes
-        its access token before returning.
-
-    Steps:
-        1. Query storage for a post record matching post_id.
-        2. If no record is found, raise HTTP 404 Not Found.
-        3. Mask access token characters if present in record.
-        4. Return the sanitized post record.
-
-    Returns:
-        dict[str, Any]: Post data dictionary including content, status, and metadata.
-
-    Raises:
-        HTTPException: 404 Not Found if post_id does not exist.
-    """
+def get_single_post(
+    post_id: str,
+    user_sub: str = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Retrieve details of a single post by its unique ID."""
     record = get_post_by_id(post_id)
     if not record:
         raise HTTPException(
@@ -98,37 +87,35 @@ def get_single_post(post_id: str) -> dict[str, Any]:
             detail=f"Post '{post_id}' not found.",
         )
 
+    if not check_post_ownership(post=record, user_sub=user_sub):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this post.",
+        )
+
     safe_copy = dict(record)
-    if safe_copy.get("access_token"):
-        safe_copy["access_token"] = safe_copy["access_token"][:10] + "..."
+    safe_copy.pop("access_token", None)
     return safe_copy
 
 
 # delete single post by id
 @router.delete("/posts/{post_id}")
-def delete_post_endpoint(post_id: str) -> dict[str, Any]:
-    """Delete a stored post record by its unique ID.
-
-    Purpose:
-        Removes a post record from persistent storage after verifying its existence.
-
-    Steps:
-        1. Look up the post in storage to confirm it exists.
-        2. If not found, raise HTTP 404 Not Found.
-        3. Delete the post record from storage.
-        4. Return confirmation payload indicating success.
-
-    Returns:
-        dict[str, Any]: Dictionary with success boolean, post_id, and confirmation message.
-
-    Raises:
-        HTTPException: 404 Not Found if post_id does not exist.
-    """
+def delete_post_endpoint(
+    post_id: str,
+    user_sub: str = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Delete a stored post record by its unique ID."""
     record = get_post_by_id(post_id)
     if not record:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Post '{post_id}' not found.",
+        )
+
+    if not check_post_ownership(post=record, user_sub=user_sub):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to delete this post.",
         )
 
     deleted = delete_post_record(post_id)
@@ -140,26 +127,9 @@ def delete_post_endpoint(post_id: str) -> dict[str, Any]:
 
 
 def check_post_ownership(post: dict[str, Any], user_sub: str) -> bool:
-    """Verify whether the authenticated user owns the given post record.
-
-    Purpose:
-        Compares post owner_sub or profile_id with current user sub, stripping
-        urn:li:person: prefixes to prevent unauthorized access.
-
-    Steps:
-        1. Extract owner_sub or profile_id from post.
-        2. Allow if unowned or default token mode.
-        3. Match exact string or stripped bare IDs.
-        4. Return True if match, False otherwise.
-
-    Returns:
-        bool: True if user owns the post, False otherwise.
-
-    Raises:
-        None.
-    """
+    """Verify whether the authenticated user owns the given post record."""
     owner = post.get("owner_sub") or post.get("profile_id")
-    if not owner or owner == "default" or user_sub == "default":
+    if not owner or owner == "default":
         return True
     if owner == user_sub:
         return True
